@@ -158,7 +158,6 @@ impl<'a> PointMutationClassifier<'a> {
         seq: &[char],
         other_nucleotide: char,
         cds: &CDS,
-        filter_plof: bool,
     ) -> MutationType {
         let phase = cds.phase as usize;
         let middle_index = self.middle_index;
@@ -298,26 +297,7 @@ impl<'a> PointMutationClassifier<'a> {
         } else if old_aa == AminoAcid::Stop {
             MutationType::StopLoss
         } else if new_aa == AminoAcid::Stop {
-            if filter_plof {
-                match self.gene_info.strand {
-                    Strand::Plus => {
-                        if genomic_position >= self.gene_info.get_end_minus50() {
-                            MutationType::Unknown
-                        } else {
-                            MutationType::Nonsense
-                        }   
-                    },      
-                    Strand::Minus => {
-                        if genomic_position <= self.gene_info.get_end_minus50() {
-                            MutationType::Unknown
-                        } else {
-                            MutationType::Nonsense
-                        }
-                    },
-                }
-            } else {
-                MutationType::Nonsense
-            }
+            MutationType::Nonsense
         } else {
             MutationType::Missense
         }

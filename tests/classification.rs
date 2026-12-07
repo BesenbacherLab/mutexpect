@@ -53,11 +53,11 @@ fn annotation(
 }
 
 /// Classify every possible mutation of `ann` in `genome` (all types kept).
-fn classify(genome: &str, ann: &SeqAnnotation, flank: usize, filter_plof: bool) -> Classes {
+fn classify(genome: &str, ann: &SeqAnnotation, flank: usize) -> Classes {
     // Like genovo: one base more on the right (the walk also visits range.stop).
     let seq = &genome[ann.range.start - flank..ann.range.stop + flank + 1];
     let mut out = Classes::new();
-    for_each_possible_mutation(seq, ann, flank, true, true, filter_plof, |site| {
+    for_each_possible_mutation(seq, ann, flank, true, true, |site| {
         assert_eq!(
             site.ref_base.name(),
             genome.as_bytes()[site.genomic_position] as char
@@ -88,7 +88,7 @@ fn plus_strand_codons() {
     //            0    5  8  11 14 17
     let genome = "GGGGGATGTGGTACTAAGGGGG";
     let ann = annotation(Strand::Plus, (5, 17), &[(5, 17)], &[(5, 17, 0)]);
-    let c = classify(genome, &ann, 2, false);
+    let c = classify(genome, &ann, 2);
     // TGG (Trp): third base G -> A gives TGA (stop), -> T/C gives Cys.
     assert_eq!(get(&c, 10, 'A'), Some(Nonsense));
     assert_eq!(get(&c, 10, 'T'), Some(Missense));
@@ -126,19 +126,19 @@ fn start_codon_loss_needs_an_atg_in_phase_0() {
     // codon classification. CTG -> CTA (Leu) is synonymous.
     let genome = "GGGGGCTGTGGTACTAAGGGGG";
     let ann = annotation(Strand::Plus, (5, 17), &[(5, 17)], &[(5, 17, 0)]);
-    let c = classify(genome, &ann, 2, false);
+    let c = classify(genome, &ann, 2);
     assert_eq!(get(&c, 7, 'A'), Some(Synonymous));
     assert_eq!(get(&c, 5, 'A'), Some(Missense)); // ATG, but not a loss of a start codon
     // ATG at the CDS start, but the first CDS has phase 1: no start codon.
     let genome = "GGGGGATGTGGTACTAAGGGGG";
     let ann = annotation(Strand::Plus, (5, 17), &[(5, 17)], &[(5, 17, 1)]);
-    let c = classify(genome, &ann, 2, false);
+    let c = classify(genome, &ann, 2);
     assert!(c.values().all(|&t| t != StartCodon));
     // Minus strand: the start codon is at the high end of the last CDS
     // (CAT on the plus strand at positions 14..17).
     let genome = "CCCCCTTAGTACCACATCCCCC";
     let ann = annotation(Strand::Minus, (5, 17), &[(5, 17)], &[(5, 17, 0)]);
-    let c = classify(genome, &ann, 2, false);
+    let c = classify(genome, &ann, 2);
     for p in 14..17 {
         assert_eq!(get(&c, p, 'G').or(get(&c, p, 'C')), Some(StartCodon), "{p}");
     }
@@ -147,33 +147,6 @@ fn start_codon_loss_needs_an_atg_in_phase_0() {
         .iter()
         .filter(|((_, a), _)| point(*a))
         .all(|(&(p, _), &t)| (t == StartCodon) == (14..17).contains(&p)));
-}
-
-#[test]
-fn filter_plof_drops_nonsense_and_frameshifts_in_last_50_coding_bases() {
-    // 20 codons GCT (Ala) with a TGG at codon 2 and codon 19: the CDS is 60
-    // bases, so the last 50 coding bases start at position 5 + 10 = 15.
-    let mut cds = "GCT".repeat(20);
-    cds.replace_range(3..6, "TGG");
-    cds.replace_range(54..57, "TGG");
-    let genome = format!("GGGGG{cds}GGGGG");
-    let ann = annotation(Strand::Plus, (5, 65), &[(5, 65)], &[(5, 65, 0)]);
-    let c = classify(&genome, &ann, 2, false);
-    let f = classify(&genome, &ann, 2, true);
-    // TGG -> TGA at codon 2 (position 10) stays nonsense; at codon 19
-    // (position 61) it is in the last 50 coding bases.
-    assert_eq!(get(&c, 10, 'A'), Some(Nonsense));
-    assert_eq!(get(&f, 10, 'A'), Some(Nonsense));
-    assert_eq!(get(&c, 61, 'A'), Some(Nonsense));
-    assert_eq!(get(&f, 61, 'A'), Some(Unknown));
-    // Frameshifts: kept before position 15, dropped from 15 on; in-frame
-    // indels are always kept.
-    assert_eq!(get(&f, 14, 'F'), Some(FrameshiftIndel));
-    assert_eq!(get(&f, 15, 'F'), None);
-    assert_eq!(get(&f, 15, 'I'), Some(InFrameIndel));
-    // Nothing else changes.
-    let changed: Vec<_> = c.iter().filter(|(k, v)| f.get(k) != Some(v)).collect();
-    assert_eq!(changed.len(), 2 + (64 - 15 + 1), "{changed:?}");
 }
 
 /// Two exons with a canonical intron GT...AG and a codon split between them.
@@ -189,7 +162,7 @@ fn splice_sites_and_split_codons() {
         &[(5, 12), (20, 30)],
         &[(5, 12, 0), (20, 29, 2)],
     );
-    let c = classify(genome, &ann, 2, false);
+    let c = classify(genome, &ann, 2);
     for alt in ['A', 'C', 'T'] {
         assert_eq!(get(&c, 12, alt), Some(SpliceSite)); // [G]T
         assert_eq!(get(&c, 19, alt), Some(SpliceSite)); // A[G]
@@ -227,7 +200,7 @@ fn non_canonical_intron_has_no_splice_sites() {
         &[(5, 12), (20, 30)],
         &[(5, 12, 0), (20, 29, 2)],
     );
-    let c = classify(genome, &ann, 2, false);
+    let c = classify(genome, &ann, 2);
     for p in 12..20 {
         let alt = if &genome[p..p + 1] == "A" { 'C' } else { 'A' };
         assert_eq!(get(&c, p, alt), Some(Intronic), "{p}");
@@ -245,7 +218,7 @@ fn intronic_and_unknown_filters() {
     );
     let seq = &genome[3..33];
     let mut types = Vec::new();
-    for_each_possible_mutation(seq, &ann, 2, false, false, false, |site| {
+    for_each_possible_mutation(seq, &ann, 2, false, false, |site| {
         types.extend(site.mutations.iter().map(|m| m.mutation_type));
         Ok::<(), ()>(())
     })
@@ -261,7 +234,7 @@ fn minus_strand_codons() {
     // reads TTA GTA CCA CAT on the plus strand at positions 5..17.
     let genome = "CCCCCTTAGTACCACATCCCCC";
     let ann = annotation(Strand::Minus, (5, 17), &[(5, 17)], &[(5, 17, 0)]);
-    let c = classify(genome, &ann, 2, false);
+    let c = classify(genome, &ann, 2);
     // Third base of TGG (coding strand G) is plus-strand C at position 11.
     assert_eq!(get(&c, 11, 'T'), Some(Nonsense)); // G -> A on the coding strand
     assert_eq!(get(&c, 11, 'A'), Some(Missense));
@@ -294,10 +267,7 @@ struct Gene {
 
 /// Classes of all point mutations of a plus-strand gene, computed directly
 /// from the spliced coding sequence.
-fn reference(g: &Gene, filter_plof: bool) -> Classes {
-    let mut coding: Vec<usize> = g.cds.iter().flat_map(|&(s, e, _)| s..e).collect();
-    coding.sort();
-    let last50: Vec<usize> = coding.iter().rev().take(50).copied().collect();
+fn reference(g: &Gene) -> Classes {
     let mut out = Classes::new();
     for p in g.range.0..=g.range.1 {
         let r = g.genome[p];
@@ -328,11 +298,7 @@ fn reference(g: &Gene, filter_plof: bool) -> Classes {
                         } else if a == b'*' {
                             StopLoss
                         } else if b == b'*' {
-                            if filter_plof && last50.contains(&p) {
-                                Unknown
-                            } else {
-                                Nonsense
-                            }
+                            Nonsense
                         } else {
                             Missense
                         }
@@ -464,14 +430,11 @@ fn random_plus_strand_genes_match_reference() {
         let g = random_gene(&mut rng);
         let genome = String::from_utf8(g.genome.clone()).unwrap();
         let ann = annotation(Strand::Plus, g.range, &g.exons, &g.cds);
-        for plof in [false, true] {
-            let ours: Classes = classify(&genome, &ann, 2, plof)
-                .into_iter()
-                .filter(|((_, a), _)| !matches!(a, 'I' | 'F'))
-                .collect();
-            let want = reference(&g, plof);
-            assert_eq!(ours, want, "case {case}, plof {plof}: {genome}");
-        }
+        let ours: Classes = classify(&genome, &ann, 2)
+            .into_iter()
+            .filter(|((_, a), _)| !matches!(a, 'I' | 'F'))
+            .collect();
+        assert_eq!(ours, reference(&g), "case {case}: {genome}");
     }
 }
 
@@ -500,16 +463,14 @@ fn minus_strand_mirrors_plus_strand() {
         let minus = annotation(Strand::Minus, flip(g.range), &exons, &cds);
         let gp = String::from_utf8(g.genome.clone()).unwrap();
         let gm = String::from_utf8(revcomp(&g.genome)).unwrap();
-        for plof in [false, true] {
-            let p = classify(&gp, &plus, 2, plof);
-            let m = classify(&gm, &minus, 2, plof);
-            for (&(pos, alt), &t) in &p {
-                if matches!(alt, 'I' | 'F') || pos == g.range.1 {
-                    continue; // indels; the extra position past the region end
-                }
-                let mirrored = m.get(&(n - 1 - pos, complement(alt))).copied();
-                assert_eq!(mirrored, Some(t), "case {case}, plof {plof}, {pos} {alt}");
+        let p = classify(&gp, &plus, 2);
+        let m = classify(&gm, &minus, 2);
+        for (&(pos, alt), &t) in &p {
+            if matches!(alt, 'I' | 'F') || pos == g.range.1 {
+                continue; // indels; the extra position past the region end
             }
+            let mirrored = m.get(&(n - 1 - pos, complement(alt))).copied();
+            assert_eq!(mirrored, Some(t), "case {case}, {pos} {alt}");
         }
     }
 }

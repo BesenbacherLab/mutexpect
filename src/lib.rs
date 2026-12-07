@@ -61,16 +61,13 @@ pub struct Site<'a> {
 /// `seq` is the genomic sequence of the annotated region plus
 /// `seq_flanking_length` bases on each side. `f` is called for every position,
 /// also when no mutation passes the filters (then `mutations` is empty).
-/// Intronic and unknown point mutations are only included if requested. With
-/// `filter_plof`, frameshift indels in the last 50 bases of the coding sequence
-/// are left out (and coding point mutations classified accordingly).
+/// Intronic and unknown point mutations are only included if requested.
 pub fn for_each_possible_mutation<E>(
     seq: &str,
     seq_annotation: &SeqAnnotation,
     seq_flanking_length: usize,
     include_intronic: bool,
     include_unknown: bool,
-    filter_plof: bool,
     mut f: impl FnMut(&Site) -> Result<(), E>,
 ) -> Result<(), E> {
     let window_length = 1 + 2 * seq_flanking_length;
@@ -141,7 +138,6 @@ pub fn for_each_possible_mutation<E>(
                     &seq_window_vec,
                     other_nuc.name(),
                     &cds,
-                    filter_plof,
                 )
             } // else just recycle the mutation class
             if mutation_type == MutationType::Intronic && !include_intronic {
@@ -164,16 +160,10 @@ pub fn for_each_possible_mutation<E>(
                     alteration: Alteration::InFrameIndel,
                     mutation_type: MutationType::InFrameIndel,
                 });
-                let in_last_50 = match seq_annotation.strand {
-                    Strand::Plus => genomic_position >= seq_annotation.get_end_minus50(),
-                    Strand::Minus => genomic_position <= seq_annotation.get_end_minus50(),
-                };
-                if !(filter_plof && in_last_50) {
-                    mutations.push(PossibleMutation {
-                        alteration: Alteration::FrameshiftIndel,
-                        mutation_type: MutationType::FrameshiftIndel,
-                    });
-                }
+                mutations.push(PossibleMutation {
+                    alteration: Alteration::FrameshiftIndel,
+                    mutation_type: MutationType::FrameshiftIndel,
+                });
             }
         }
 
@@ -195,7 +185,6 @@ pub fn possible_mutations(
     drop_nan: bool,
     include_intronic : bool,
     include_unknown : bool,
-    filter_plof : bool,
 ) -> Result<Vec<MutationEvent>, MutexpectError> {
     Ok(possible_mutations_by_position(
         seq,
@@ -205,7 +194,6 @@ pub fn possible_mutations(
         drop_nan,
         include_intronic,
         include_unknown,
-        filter_plof,
     )?
     .into_iter()
     .map(|(_, event)| event)
@@ -223,7 +211,6 @@ pub fn possible_mutations_by_position(
     drop_nan: bool,
     include_intronic : bool,
     include_unknown : bool,
-    filter_plof : bool,
 ) -> Result<Vec<(usize, MutationEvent)>, MutexpectError> {
     let mut result = Vec::new();
     let seq_flanking_length = point_mutation_probabilities.kmer_size() / 2; // this should round down
@@ -233,7 +220,6 @@ pub fn possible_mutations_by_position(
         seq_flanking_length,
         include_intronic,
         include_unknown,
-        filter_plof,
         |site| -> Result<(), MutexpectError> {
             let mutation_probability = point_mutation_probabilities
                 .rates(site.seq_window)
@@ -309,7 +295,6 @@ pub fn observed_number_of_mutations(
     indels: &[Indel],
     seq_annotation: &SeqAnnotation, //only one annotation for the current gene/transcript
     twobit_ref_seq: &TwoBitFile,
-    filter_plof : bool,
 ) -> Result<HashMap<MutationType, usize>, MutexpectError> {
     let mut result = HashMap::new();
     let dna = twobit_ref_seq; // alias
@@ -337,7 +322,6 @@ pub fn observed_number_of_mutations(
                     &nucleotides,
                     mutation.alternative,
                     &cds,
-                    filter_plof,
                 );
             } // else: not coding
         } // else: just recycle Unknown 3 times
@@ -360,20 +344,6 @@ pub fn observed_number_of_mutations(
                         mut_type = MutationType::InFrameIndel
                     } else {
                         mut_type = MutationType::FrameshiftIndel;
-                        if filter_plof {
-                            match seq_annotation.strand {
-                                Strand::Plus => {
-                                    if indel.position >= seq_annotation.get_end_minus50() {
-                                        mut_type = MutationType::Unknown
-                                    }  
-                                },      
-                                Strand::Minus => {
-                                    if indel.position <= seq_annotation.get_end_minus50() {
-                                        mut_type = MutationType::Unknown
-                                    } 
-                                },
-                            }
-                        }
                     }
                     break
                 }
