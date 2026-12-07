@@ -1,7 +1,5 @@
 #![allow(clippy::identity_op)]
 
-use std::fmt;
-
 use crate::amino_acid::{translate, AminoAcid};
 use crate::cds::{Phase, CDS};
 use crate::interval::Interval;
@@ -301,17 +299,5 @@ impl<'a> PointMutationClassifier<'a> {
         } else {
             MutationType::Missense
         }
-    }
-}
-
-#[derive(Debug)]
-pub struct SetupError {
-    filename: String,
-    message: String,
-}
-
-impl fmt::Display for SetupError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}: {}", self.filename, self.message)
     }
 }
